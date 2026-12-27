@@ -19,7 +19,6 @@ type TripData = {
 };
 
 const EARTH_RADIUS = 1.55;
-const PASSWORD = "08212000";
 const UNLOCK_STORAGE_KEY = "jason-ania-globe-unlocked";
 const UNLOCK_EVENT = "jason-ania-globe-unlock";
 const PIN_VISUAL_SCALE = 0.3;
@@ -313,6 +312,7 @@ export default function GlobeExperience() {
   const isUnlocked = hasSessionUnlock || hasSavedUnlock;
   const [password, setPassword] = useState("");
   const [passwordError, setPasswordError] = useState("");
+  const [isUnlocking, setIsUnlocking] = useState(false);
   const [selectedLocation, setSelectedLocation] = useState<Location | null>(null);
   const [selectedPhoto, setSelectedPhoto] = useState<Photo | null>(null);
   const [locations, setLocations] = useState(tripLocations);
@@ -693,18 +693,34 @@ export default function GlobeExperience() {
     };
   }, [isUnlocked]);
 
-  const handleUnlock = (event: FormEvent<HTMLFormElement>) => {
+  const handleUnlock = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (isUnlocking) return;
+    setIsUnlocking(true);
+    setPasswordError("");
 
-    if (password === PASSWORD) {
+    try {
+      const response = await fetch("/.netlify/functions/uploads?action=auth", {
+        method: "POST",
+        headers: { "x-upload-password": password },
+        signal: AbortSignal.timeout(15000),
+      });
+      if (response.status === 401) {
+        setPasswordError("Wrong password");
+        return;
+      }
+      const result = await response.json();
+      if (!response.ok || result.ok !== true) {
+        throw new Error("Password verification unavailable");
+      }
       saveUnlock();
       setPassword("");
-      setPasswordError("");
       setHasSessionUnlock(true);
-      return;
+    } catch {
+      setPasswordError("Could not verify the password. Please try again shortly.");
+    } finally {
+      setIsUnlocking(false);
     }
-
-    setPasswordError("Wrong password");
   };
 
   if (!hasHydrated) {
@@ -727,6 +743,8 @@ export default function GlobeExperience() {
               autoFocus
               inputMode="numeric"
               type="password"
+              required
+              disabled={isUnlocking}
               value={password}
               onChange={(event) => {
                 setPassword(event.target.value);
@@ -734,10 +752,10 @@ export default function GlobeExperience() {
               }}
             />
           </label>
-          <button className="password-submit" type="submit">
-            Unlock
+          <button className="password-submit" type="submit" disabled={isUnlocking}>
+            {isUnlocking ? "Checking..." : "Unlock"}
           </button>
-          {passwordError ? <p className="password-error">{passwordError}</p> : null}
+          {passwordError ? <p className="password-error" role="alert">{passwordError}</p> : null}
         </form>
       </main>
     );

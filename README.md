@@ -9,10 +9,13 @@ and converted to JPEG before uploading. Uploads use a site-wide Netlify Blobs st
 and survive redeployments; original repository photos are unchanged.
 
 Before deploying, add `UPLOAD_PASSWORD` in Netlify's project environment variables,
-with the value `08212000`, available to Functions in the Production context. Redeploy
+with your chosen site password, available to Functions in the Production context. Redeploy
 after setting it. Uploads fail closed when this variable is missing. No Netlify API
 token belongs in browser code. Netlify supplies the Blobs credentials to the Function.
-The existing viewing password is separate from this server-side upload check.
+Both the initial viewing gate and the upload gate verify this password on the server.
+The viewing gate still remembers a successful unlock in this browser; opening the
+upload form always requires entering the password again. Keep the password only
+in the environment variable, never in source files or build output.
 
 Keep the repository-root build settings in `netlify.toml`: base `.`, command
 `pnpm run build`, publish `dist/client`, functions `netlify/functions`. The page is
