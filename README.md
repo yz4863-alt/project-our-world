@@ -1,5 +1,36 @@
 # vinext-starter
 
+## Shared photo uploads on Netlify
+
+The mobile upload button asks for the password again, then offers an existing pin,
+place search (Photon/OpenStreetMap), or coordinates with a custom name. It accepts
+one photo and an optional caption. Photos are resized to a maximum 2048px edge
+and converted to JPEG before uploading. Uploads use a site-wide Netlify Blobs store
+and survive redeployments; original repository photos are unchanged.
+
+Before deploying, add `UPLOAD_PASSWORD` in Netlify's project environment variables,
+with the value `08212000`, available to Functions in the Production context. Redeploy
+after setting it. Uploads fail closed when this variable is missing. No Netlify API
+token belongs in browser code. Netlify supplies the Blobs credentials to the Function.
+The existing viewing password is separate from this server-side upload check.
+
+Keep the repository-root build settings in `netlify.toml`: base `.`, command
+`pnpm run build`, publish `dist/client`, functions `netlify/functions`. The page is
+still statically exported; the `uploads` Function handles authentication, search,
+photo storage, and public reads. Do not deploy just the static folder without the
+Function. Uploaded photos are public to visitors, as are the existing photos.
+Open pages check for new uploads each minute and when returning to the tab, without
+resetting the camera. The uploader sees their addition immediately.
+
+For a complete local preview, run `pnpm run build`, set `UPLOAD_PASSWORD` in the
+terminal environment, then run `pnpm run preview:uploads`. Open
+`http://localhost:4177`. This uses the Netlify Blobs local emulator and saves test
+photos in ignored `.upload-preview/`, never to the live site. `PORT` can override
+4177. Plain `pnpm run dev` does not run Netlify Functions.
+
+Run `pnpm run test:uploads` for API validation tests. Live verification still
+requires deploying to Netlify with the environment variable above.
+
 A clean full-stack starter running on
 [vinext](https://github.com/cloudflare/vinext), with optional Cloudflare D1 and
 Drizzle support.

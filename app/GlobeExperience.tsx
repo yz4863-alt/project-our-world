@@ -11,26 +11,8 @@ import {
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import tripData from "./tripData.json";
-
-type Location = {
-  id: string;
-  name: string;
-  country: string;
-  region: string;
-  lat: number;
-  lng: number;
-  visitedBy: string;
-  photos: Photo[];
-};
-
-type Photo = {
-  id: string;
-  title: string;
-  src: string;
-  thumb: string;
-  caption: string;
-  sourceName: string;
-};
+import UploadPhoto from "./UploadPhoto";
+import { mergeUploads, type Location, type Photo, type UploadRecord } from "./tripTypes";
 
 type TripData = {
   locations: Location[];
@@ -333,6 +315,40 @@ export default function GlobeExperience() {
   const [passwordError, setPasswordError] = useState("");
   const [selectedLocation, setSelectedLocation] = useState<Location | null>(null);
   const [selectedPhoto, setSelectedPhoto] = useState<Photo | null>(null);
+  const [locations, setLocations] = useState(tripLocations);
+  const locationsRef = useRef(locations);
+  const syncPinsRef = useRef<(locations: Location[]) => void>(() => undefined);
+  const [uploadsError, setUploadsError] = useState(false);
+
+  useEffect(() => {
+    locationsRef.current = locations;
+    syncPinsRef.current(locations);
+  }, [locations]);
+
+  useEffect(() => {
+    if (!isUnlocked) return;
+    const controller = new AbortController();
+    async function refreshUploads() {
+      if (document.hidden) return;
+      try {
+        const response = await fetch("/.netlify/functions/uploads", { signal: controller.signal, cache: "no-store" });
+        if (!response.ok) throw new Error("Could not load uploads");
+        const data = await response.json();
+        if (!Array.isArray(data.uploads)) throw new Error("Invalid uploads");
+        setLocations((current) => mergeUploads(current, data.uploads));
+        setUploadsError(false);
+      } catch {
+        if (!controller.signal.aborted) setUploadsError(true);
+      }
+    }
+    void refreshUploads();
+    const interval = window.setInterval(refreshUploads, 60000);
+    document.addEventListener("visibilitychange", refreshUploads);
+    return () => { controller.abort(); clearInterval(interval); document.removeEventListener("visibilitychange", refreshUploads); };
+  }, [isUnlocked]);
+
+  const activeLocation = locations.find((location) => location.id === selectedLocation?.id) ?? selectedLocation;
+  const handleUploaded = (record: UploadRecord) => setLocations((current) => mergeUploads(current, [record]));
 
   useEffect(() => {
     if (!selectedPhoto || !window.matchMedia("(max-width: 760px)").matches) {
@@ -485,8 +501,21 @@ export default function GlobeExperience() {
     );
     scene.add(stars);
 
-    const pins = tripLocations.map(makePin);
+    const pins = locationsRef.current.map(makePin);
     pins.forEach((pin) => scene.add(pin.group));
+    syncPinsRef.current = (nextLocations) => {
+      for (const location of nextLocations) {
+        const existing = pins.find((pin) => pin.location.id === location.id);
+        if (existing) {
+          existing.location = location;
+          existing.group.userData.location = location;
+        } else {
+          const pin = makePin(location);
+          pins.push(pin);
+          scene.add(pin.group);
+        }
+      }
+    };
 
     const raycaster = new THREE.Raycaster();
     const pointer = new THREE.Vector2();
@@ -651,6 +680,14 @@ export default function GlobeExperience() {
       earthAssets.materials.forEach((material) => material.dispose());
       starsGeometry.dispose();
       renderer.dispose();
+      syncPinsRef.current = () => undefined;
+      pins.forEach(({ group }) => group.traverse((object) => {
+        if (object instanceof THREE.Mesh) {
+          object.geometry.dispose();
+          const materials = Array.isArray(object.material) ? object.material : [object.material];
+          materials.forEach((material) => material.dispose());
+        }
+      }));
       resetViewRef.current = () => undefined;
       host.replaceChildren();
     };
@@ -724,8 +761,11 @@ export default function GlobeExperience() {
 
       <aside className="location-readout" aria-label="Highlighted location">
         <span>{selectedLocation ? "Current pin" : "Our map"}</span>
-        <strong>{selectedLocation?.name ?? `${tripLocations.length} pins`}</strong>
+        <strong>{selectedLocation?.name ?? `${locations.length} pins`}</strong>
       </aside>
+
+      <UploadPhoto locations={locations} onUploaded={handleUploaded} />
+      {uploadsError && <p className="uploads-status" role="status">New photos could not load. Retrying shortly.</p>}
 
       <section
         ref={photoDrawerRef}
@@ -743,7 +783,7 @@ export default function GlobeExperience() {
           </p>
         </div>
         <div className="photo-strip">
-          {(selectedLocation?.photos ?? []).map((photo) => (
+          {(activeLocation?.photos ?? []).map((photo) => (
             <button
               className="photo-tile"
               key={photo.id}

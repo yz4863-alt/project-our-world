@@ -5,3 +5,7 @@
 
 [build.environment]
   NODE_VERSION = "22.13.0"
+
+[functions]
+  directory = "netlify/functions"
+  node_bundler = "esbuild"
