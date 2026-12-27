@@ -12,6 +12,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import tripData from "./tripData.json";
 import UploadPhoto from "./UploadPhoto";
+import PhotoActions, { PhotoPress } from "./PhotoActions";
 import { mergeUploads, type Location, type Photo, type UploadRecord } from "./tripTypes";
 
 type TripData = {
@@ -313,9 +314,13 @@ export default function GlobeExperience() {
   const [password, setPassword] = useState("");
   const [passwordError, setPasswordError] = useState("");
   const [isUnlocking, setIsUnlocking] = useState(false);
-  const [selectedLocation, setSelectedLocation] = useState<Location | null>(null);
-  const [selectedPhoto, setSelectedPhoto] = useState<Photo | null>(null);
+  const [locationSelection, setSelectedLocation] = useState<Location | null>(null);
+  const [photoSelection, setSelectedPhoto] = useState<Photo | null>(null);
   const [locations, setLocations] = useState(tripLocations);
+  const selectedLocation = locations.find((place) => place.id === locationSelection?.id) ?? null;
+  const selectedPhoto = selectedLocation?.photos.find((photo) => photo.id === photoSelection?.id) ?? null;
+  const [photoAction, setPhotoAction] = useState<{ location: Location; photo: Photo } | null>(null);
+  const galleryRevision = useRef(0);
   const locationsRef = useRef(locations);
   const syncPinsRef = useRef<(locations: Location[]) => void>(() => undefined);
   const [uploadsError, setUploadsError] = useState(false);
@@ -330,12 +335,14 @@ export default function GlobeExperience() {
     const controller = new AbortController();
     async function refreshUploads() {
       if (document.hidden) return;
+      const revision = ++galleryRevision.current;
       try {
         const response = await fetch("/.netlify/functions/uploads", { signal: controller.signal, cache: "no-store" });
         if (!response.ok) throw new Error("Could not load uploads");
         const data = await response.json();
-        if (!Array.isArray(data.uploads)) throw new Error("Invalid uploads");
-        setLocations((current) => mergeUploads(current, data.uploads));
+        if (!Array.isArray(data.locations)) throw new Error("Invalid gallery");
+        if (revision !== galleryRevision.current) return;
+        setLocations(data.locations);
         setUploadsError(false);
       } catch {
         if (!controller.signal.aborted) setUploadsError(true);
@@ -348,7 +355,14 @@ export default function GlobeExperience() {
   }, [isUnlocked]);
 
   const activeLocation = locations.find((location) => location.id === selectedLocation?.id) ?? selectedLocation;
-  const handleUploaded = (record: UploadRecord) => setLocations((current) => mergeUploads(current, [record]));
+  const handleUploaded = (record: UploadRecord) => {
+    galleryRevision.current += 1;
+    setLocations((current) => mergeUploads(current, [record]));
+  };
+  const handleGalleryChanged = (places: Location[]) => {
+    galleryRevision.current += 1;
+    setLocations(places);
+  };
 
   useEffect(() => {
     if (!selectedPhoto || !window.matchMedia("(max-width: 760px)").matches) {
@@ -504,6 +518,18 @@ export default function GlobeExperience() {
     const pins = locationsRef.current.map(makePin);
     pins.forEach((pin) => scene.add(pin.group));
     syncPinsRef.current = (nextLocations) => {
+      for (let index = pins.length - 1; index >= 0; index -= 1) {
+        if (nextLocations.some((place) => place.id === pins[index].location.id)) continue;
+        const [pin] = pins.splice(index, 1);
+        scene.remove(pin.group);
+        pin.group.traverse((object) => {
+          if (object instanceof THREE.Mesh) {
+            object.geometry.dispose();
+            const materials = Array.isArray(object.material) ? object.material : [object.material];
+            materials.forEach((material) => material.dispose());
+          }
+        });
+      }
       for (const location of nextLocations) {
         const existing = pins.find((pin) => pin.location.id === location.id);
         if (existing) {
@@ -783,6 +809,8 @@ export default function GlobeExperience() {
       </aside>
 
       <UploadPhoto locations={locations} onUploaded={handleUploaded} />
+      {photoAction && <PhotoActions location={photoAction.location} photo={photoAction.photo}
+        onClose={() => setPhotoAction(null)} onChanged={handleGalleryChanged} />}
       {uploadsError && <p className="uploads-status" role="status">New photos could not load. Retrying shortly.</p>}
 
       <section
@@ -802,28 +830,34 @@ export default function GlobeExperience() {
         </div>
         <div className="photo-strip">
           {(activeLocation?.photos ?? []).map((photo) => (
-            <button
-              className="photo-tile"
+            <PhotoPress
               key={photo.id}
-              type="button"
-              onClick={() => setSelectedPhoto(photo)}
-              aria-label={`Open ${photo.title}`}
+              photo={photo}
+              onOpen={() => setSelectedPhoto(photo)}
+              onHold={() => { if (selectedLocation) setPhotoAction({ location: selectedLocation, photo }); }}
             >
-              <img className="photo-fill" src={photo.thumb} alt="" loading="lazy" />
-            </button>
+              <img className="photo-fill" src={photo.thumb} alt="" loading="lazy" draggable={false} />
+            </PhotoPress>
           ))}
         </div>
         {selectedPhoto ? (
           <article
             ref={photoDetailRef}
+            onContextMenu={(event) => {
+              event.preventDefault();
+              if (selectedLocation) setPhotoAction({ location: selectedLocation, photo: selectedPhoto });
+            }}
             className={`photo-detail ${selectedPhoto.caption ? "" : "is-image-only"}`}
             aria-live="polite"
           >
+            <PhotoPress photo={selectedPhoto} className="photo-detail-press" onOpen={() => undefined}
+              onHold={() => { if (selectedLocation) setPhotoAction({ location: selectedLocation, photo: selectedPhoto }); }}>
             <img
               className="photo-detail-image"
               src={selectedPhoto.src}
               alt={selectedPhoto.caption || selectedPhoto.title}
             />
+            </PhotoPress>
             {selectedPhoto.caption ? <p>{selectedPhoto.caption}</p> : null}
           </article>
         ) : null}

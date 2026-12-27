@@ -70,3 +70,40 @@ test("search maps coordinates correctly and handles provider failure", async () 
   assert.equal(data.places[0].lng, -0.12);
   assert.equal((await setup({ fetchPlaces: async () => new Response("", { status: 429 }) }).handler(request("search&q=London"))).status, 502);
 });
+
+function editRequest(action, body, password = "test-password") {
+  return new Request(`https://example.com/.netlify/functions/uploads?action=${action}`, {
+    method: "POST", headers: { "x-upload-password": password, "content-type": "application/json" }, body: JSON.stringify(body),
+  });
+}
+test("original photos can be reordered and removed; the last removal hides the pin", async () => {
+  const original = { ...place, photos: [{ id: "first" }, { id: "second" }] };
+  const { handler } = setup({ locations: [original] });
+  const order = { locationId: place.id, photoIds: ["second", "first"] };
+  assert.equal((await handler(editRequest("reorder", order, "wrong"))).status, 401);
+  assert.equal((await handler(editRequest("remove", { locationId: place.id, photoId: "first" }, "wrong"))).status, 401);
+  const ordered = await (await handler(editRequest("reorder", order))).json();
+  assert.deepEqual(ordered.locations[0].photos.map((photo) => photo.id), ["second", "first"]);
+  const removed = await (await handler(editRequest("remove", { locationId: place.id, photoId: "second" }))).json();
+  assert.deepEqual(removed.locations[0].photos.map((photo) => photo.id), ["first"]);
+  assert.equal((await handler(editRequest("reorder", order))).status, 409);
+  await handler(editRequest("remove", { locationId: place.id, photoId: "first" }));
+  const afterReload = await (await handler(new Request("https://example.com/.netlify/functions/uploads"))).json();
+  assert.equal(afterReload.locations.length, 0);
+  assert.equal(original.photos.length, 2, "Repository photos are not mutated");
+  assert.equal((await handler(editRequest("remove", { locationId: place.id, photoId: "first" }))).status, 200, "Retry is idempotent");
+  await handler(request("upload"));
+  const revived = await (await handler(new Request("https://example.com/.netlify/functions/uploads"))).json();
+  assert.equal(revived.locations[0].photos.length, 1, "A new upload does not resurrect removed originals");
+});
+test("uploaded photos are removable and invalid orders cannot hide photos", async () => {
+  const { handler } = setup();
+  const id = randomUUID();
+  await handler(request("upload", { id }));
+  for (const photoIds of [[], [id, id], ["other"]]) {
+    assert.equal((await handler(editRequest("reorder", { locationId: place.id, photoIds }))).status, 409);
+  }
+  assert.equal((await handler(editRequest("remove", { locationId: place.id, photoId: "unknown" }))).status, 404);
+  const removed = await (await handler(editRequest("remove", { locationId: place.id, photoId: id }))).json();
+  assert.equal(removed.locations.length, 0);
+});

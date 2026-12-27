@@ -1,4 +1,5 @@
 import { timingSafeEqual } from "node:crypto";
+import { readGallery } from "./gallery.mjs";
 
 export const MAX_IMAGE_BYTES = 3 * 1024 * 1024;
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
@@ -15,15 +16,7 @@ export function createUploadHandler({ getStore, password, locations, fetchPlaces
       const url = new URL(request.url);
       const action = url.searchParams.get("action") ?? "list";
       if (request.method === "GET" && action === "list") {
-        const store = getStore();
-        const records = [];
-        for await (const page of store.list({ prefix: "entries/", paginate: true })) {
-          // Read in small batches to keep a large gallery from exhausting connections.
-          for (let i = 0; i < page.blobs.length; i += 20) {
-            records.push(...await Promise.all(page.blobs.slice(i, i + 20).map(({ key }) => store.get(key, { type: "json" }))));
-          }
-        }
-        return json({ uploads: records.filter(Boolean).sort((a, b) => a.createdAt.localeCompare(b.createdAt)) });
+        return json(await readGallery(getStore(), locations));
       }
       if (request.method === "GET" && action === "image") {
         const id = url.searchParams.get("id") ?? "";
@@ -40,6 +33,35 @@ export function createUploadHandler({ getStore, password, locations, fetchPlaces
       const origin = request.headers.get("origin");
       if (origin && origin !== url.origin) fail("This upload must come from this site.", 403);
       if (action === "auth") return json({ ok: true });
+      if (action === "remove" || action === "reorder") {
+        const bodyText = await request.text();
+        if (bodyText.length > 64000) fail("Too many photos in this request.", 413);
+        let body;
+        try { body = JSON.parse(bodyText); } catch { fail("Invalid photo edit."); }
+        if (!body || typeof body !== "object") fail("Invalid photo edit.");
+        const locationId = textField(body.locationId, 160);
+        if (!/^[a-zA-Z0-9_-]+$/.test(locationId)) fail("Invalid location ID.");
+        const store = getStore();
+        const gallery = await readGallery(store, locations);
+        const place = gallery.locations.find((item) => item.id === locationId);
+        if (action === "remove") {
+          const photoId = textField(body.photoId, 160);
+          if (!/^[a-zA-Z0-9_-]+$/.test(photoId)) fail("Invalid photo ID.");
+          const key = `removed/${locationId}/${photoId}`;
+          const alreadyRemoved = await store.get(key, { type: "json" });
+          if (!alreadyRemoved && !place?.photos.some((photo) => photo.id === photoId)) fail("Photo not found. Refresh and try again.", 404);
+          // Persist removals separately so uploads and reordered lists cannot resurrect a photo.
+          await store.setJSON(key, { locationId, photoId }, { onlyIfNew: true });
+        } else {
+          if (!place) fail("This pin no longer has photos.", 409);
+          const ids = body.photoIds;
+          if (!Array.isArray(ids) || new Set(ids).size !== ids.length || ids.length !== place.photos.length || ids.some((id) => !place.photos.some((photo) => photo.id === id))) {
+            fail("The photos have changed. Close this menu and reopen it to rearrange the latest photos.", 409);
+          }
+          await store.setJSON(`orders/${locationId}`, { locationId, photoIds: ids });
+        }
+        return json(await readGallery(store, locations));
+      }
       if (action === "search") {
         const query = (url.searchParams.get("q") ?? "").trim();
         if (query.length < 2 || query.length > 160) fail("Enter a place name between 2 and 160 characters.");

@@ -25,6 +25,15 @@ Function. Uploaded photos are public to visitors, as are the existing photos.
 Open pages check for new uploads each minute and when returning to the tab, without
 resetting the camera. The uploader sees their addition immediately.
 
+Long-press a thumbnail or opened photo (or right-click on desktop) to remove it or
+rearrange the pin's photos. Editing asks for the same server-verified password.
+Rearranging uses earlier/later controls and an explicit Save order button; Cancel
+leaves the shared order unchanged. Removal asks for confirmation and hides a pin
+when no photos remain. Shared removals and ordering are stored in Netlify Blobs,
+including for original repository photos, and survive redeploys. Removal hides a
+photo from the map, rather than erasing original files or backups. New uploads to
+the same location do not restore previously removed photos.
+
 For a complete local preview, run `pnpm run build`, set `UPLOAD_PASSWORD` in the
 terminal environment, then run `pnpm run preview:uploads`. Open
 `http://localhost:4177`. This uses the Netlify Blobs local emulator and saves test
